@@ -173,6 +173,16 @@ input[type="date"] { min-height: 48px; }
 .parent-block.is-off { opacity: .45; }
 .parent-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .parent-head h3 { font-size: 15px; letter-spacing: -.01em; }
+.parent-flag {
+  margin-left: auto; font-size: 10.5px; font-weight: 700; line-height: 1.3;
+  color: var(--ink-2); background: var(--line-soft);
+  padding: 4px 8px; border-radius: 999px; white-space: nowrap;
+}
+.parent-block.is-noleave { background: #f8f9fb; }
+.parent-block.is-noleave .money-field,
+.parent-block.is-noleave .two-col .field:first-child { opacity: .4; }
+.parent-block.is-noleave input:disabled,
+.parent-block.is-noleave select:disabled { background: var(--line-soft); color: var(--ink-3); cursor: not-allowed; }
 .avatar {
   width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center;
   font-size: 12px; font-weight: 700;

@@ -196,14 +196,22 @@
     return Math.min(state.momDur, state.dadDur, 6);
   }
 
+  function leaveFlags(state) {
+    return {
+      mom: state.momWage > 0 && state.momDur > 0,
+      dad: state.dadWage > 0 && state.dadDur > 0
+    };
+  }
+
   function scenarioPlans(state) {
+    var flags = leaveFlags(state);
     var plans = [{
       id: 'current',
       label: '현재 입력',
       momStart: state.momStart,
       dadStart: state.dadStart
     }];
-    if (state.dual && state.momWage > 0 && state.dadWage > 0) {
+    if (state.dual && flags.mom && flags.dad) {
       var both = Math.min(state.momStart, state.dadStart);
       plans.push({ id: 'together', label: '동시 사용', momStart: both, dadStart: both });
       plans.push({
@@ -233,9 +241,15 @@
   }
 
   function planNote(state, plan, common) {
+    var flags = leaveFlags(state);
+    if (!flags.mom && !flags.dad) {
+      return '두 분 모두 휴직하지 않는 계획이라 육아휴직급여가 0원이에요.';
+    }
     if (!state.dual) return '외벌이는 부모 함께 육아휴직제 대상이 아니에요.';
     if (state.momWage <= 0 || state.dadWage <= 0) return '두 부모 모두 고용보험에 가입해 휴직해야 적용돼요.';
-    if (state.momDur < 1 || state.dadDur < 1) return '두 부모 모두 육아휴직을 1개월 이상 써야 적용돼요.';
+    if (!flags.mom || !flags.dad) {
+      return '한 분만 휴직해서 6+6 대신 일반 육아휴직급여 기준이 적용돼요.';
+    }
     if (plan.momStart > MAX_START || plan.dadStart > MAX_START) {
       return '두 번째 휴직이 생후 18개월을 넘어 6+6이 적용되지 않아요.';
     }
@@ -389,21 +403,45 @@
     $('sumVoucher').textContent = man(support.voucher);
     $('sumLeave').textContent = man(leaveTotalNow);
 
+    var flags = leaveFlags(state);
     var foot = '부모급여·아동수당은 24개월, 육아휴직급여는 휴직 전체 기간 기준이에요.';
-    if (totals.common > 0) foot += ' 6+6 부모 함께 육아휴직제(공통 ' + totals.common + '개월)를 적용했어요.';
-    else if (state.dual) foot += ' 지금 계획은 6+6 요건을 충족하지 않아 일반 급여로 계산했어요.';
+    if (totals.common > 0) {
+      foot += ' 6+6 부모 함께 육아휴직제(공통 ' + totals.common + '개월)를 적용했어요.';
+    } else if (!flags.mom && !flags.dad) {
+      foot += ' 두 분 모두 휴직하지 않는 계획이라 육아휴직급여 없이 부모급여·아동수당·첫만남만 계산했어요.';
+    } else if (state.dual && (!flags.mom || !flags.dad)) {
+      foot += ' 한 분만 휴직하는 계획이라 6+6 대신 일반 육아휴직급여로 계산했어요.';
+    } else if (state.dual) {
+      foot += ' 지금 계획은 6+6 요건을 충족하지 않아 일반 급여로 계산했어요.';
+    }
     if (state.birth >= parseISO('2027-07-01')) {
       foot += ' 2027년 7월 이후 출생아는 정부안(국회 심의 중)에 따라 금액이 크게 달라질 수 있어요.';
     }
     $('sumFoot').textContent = foot;
   }
 
+  function currentPlanLabel(state, flags) {
+    if (!state.dual) {
+      if (!flags.mom && !flags.dad) return '휴직 계획 없음';
+      return (flags.mom ? '엄마' : '아빠') + ' 휴직 · ' + (flags.mom ? state.momDur : state.dadDur) + '개월';
+    }
+    if (!flags.mom && !flags.dad) return '휴직 계획 없음';
+    if (flags.mom && !flags.dad) return '엄마만 휴직 · ' + state.momDur + '개월';
+    if (!flags.mom && flags.dad) return '아빠만 휴직 · ' + state.dadDur + '개월';
+    return '현재 입력';
+  }
+
   function renderScenarios(state, currentTotals) {
+    var flags = leaveFlags(state);
+    var bothLeave = flags.mom && flags.dad;
     var plans = scenarioPlans(state);
     var rows = plans.map(function (plan) {
       var t = planTotals(state, plan);
       return { plan: plan, t: t };
     });
+    if (!bothLeave) {
+      rows[0].plan.label = currentPlanLabel(state, flags);
+    }
     var all = rows.map(function (r) { return r.t.total; });
     var max = Math.max.apply(null, all);
     var min = Math.min.apply(null, all);
@@ -422,7 +460,8 @@
         rowsHtml += '<div class="sc-row"><span>6+6 적용</span><b>' + man(total) + '</b></div>' +
           '<div class="sc-row"><span>일반 기준</span><b>' + man(fixedSupport(state).total + row.t.leaveGeneral) + '</b></div>';
       } else {
-        rowsHtml += '<div class="sc-row"><span>일반 기준</span><b>' + man(total) + '</b></div>';
+        rowsHtml += '<div class="sc-row"><span>6+6</span><b>미적용</b></div>' +
+          '<div class="sc-row"><span>일반 기준 합계</span><b>' + man(total) + '</b></div>';
       }
       return '<article class="' + cls + '">' +
         '<div class="sc-head"><strong>' + row.plan.label + '</strong>' + tags.join('') + '</div>' +
@@ -434,15 +473,23 @@
 
     $('scenarios').innerHTML = html;
 
+    var sub = '같은 임금·기간으로 순서만 바꿨을 때';
     var hints = [];
-    if (state.dual) {
-      hints.push('순서를 바꿔도 두 부모 모두 생후 18개월 이내에 시작하면 6+6 총액은 비슷할 수 있어요. 실제 입금 시점은 달라집니다.');
-    } else {
+    if (!state.dual) {
       hints.push('외벌이는 배우자 소득이 없어 6+6 대상이 아닙니다. 순차·동시 비교는 맞벌이에서만 계산해요.');
+    } else if (!flags.mom && !flags.dad) {
+      sub = '두 분 모두 휴직하지 않는 계획이에요';
+      hints.push('휴직을 안 하면 육아휴직급여는 0원이고, 부모급여·아동수당·첫만남이용권만 계산돼요. 한 분이라도 휴직하려면 휴직 기간을 1개월 이상 골라 주세요.');
+    } else if (!bothLeave) {
+      sub = '한 분만 휴직하는 계획이에요';
+      hints.push('한 분만 휴직하면 6+6 부모 함께 육아휴직제 대신 일반 육아휴직급여 기준이 적용돼요. 두 분이 모두 아이가 생후 18개월이 될 때까지 휴직을 시작하면 6+6 특례를 받을 수 있어요.');
+    } else {
+      hints.push('순서를 바꿔도 두 부모 모두 생후 18개월 이내에 시작하면 6+6 총액은 비슷할 수 있어요. 실제 입금 시점은 달라집니다.');
     }
     if (state.momDur > 12 || state.dadDur > 12) {
       hints.push('한 사람이 12개월을 넘겨 쉬려면 부모가 각각 3개월 이상 육아휴직을 사용해야 해요.');
     }
+    $('compareSub').textContent = sub;
     $('compareHint').textContent = hints.join(' ');
   }
 
@@ -565,8 +612,24 @@
     $('earnerField').hidden = dual;
     $('momBlock').classList.toggle('is-off', !dual && earner !== 'mom');
     $('dadBlock').classList.toggle('is-off', !dual && earner !== 'dad');
-    $('momBlock').querySelectorAll('input, select').forEach(function (el) { el.disabled = !dual && earner !== 'mom'; });
-    $('dadBlock').querySelectorAll('input, select').forEach(function (el) { el.disabled = !dual && earner !== 'dad'; });
+    updateLeaveFields();
+  }
+
+  /* 휴직 기간 0개월이면 그 부모의 휴직 시작·통상임금을 잠근다 */
+  function updateLeaveFields() {
+    var dual = radioVal('workType') === 'dual';
+    var earner = $('earner').value;
+    [['mom', dual || earner === 'mom'], ['dad', dual || earner === 'dad']].forEach(function (pair) {
+      var who = pair[0];
+      var active = pair[1];
+      var noLeave = active && Number($(who + 'Dur').value) < 1;
+      $(who + 'Dur').disabled = !active;
+      $(who + 'Wage').disabled = !active || noLeave;
+      $(who + 'WageRange').disabled = !active || noLeave;
+      $(who + 'Start').disabled = !active || noLeave;
+      $(who + 'Block').classList.toggle('is-noleave', noLeave);
+      $(who + 'Flag').hidden = !noLeave;
+    });
   }
 
   function resetForm() {
@@ -594,9 +657,9 @@
   /* ---------- 이벤트 ---------- */
   function init() {
     fillSelect($('momStart'), 0, MAX_START, '', '출생월');
-    fillSelect($('momDur'), 1, MAX_DUR, '개월');
+    fillSelect($('momDur'), 0, MAX_DUR, '개월', '휴직 안 함 (0개월)');
     fillSelect($('dadStart'), 0, MAX_START, '', '출생월');
-    fillSelect($('dadDur'), 1, MAX_DUR, '개월');
+    fillSelect($('dadDur'), 0, MAX_DUR, '개월', '휴직 안 함 (0개월)');
     $('momStart').value = 0;
     $('momDur').value = 12;
     $('dadStart').value = 0;
@@ -630,6 +693,9 @@
 
     ['birthDate', 'region', 'momStart', 'momDur', 'dadStart', 'dadDur'].forEach(function (id) {
       $(id).addEventListener('change', function () { calculate(false); });
+    });
+    ['momDur', 'dadDur'].forEach(function (id) {
+      $(id).addEventListener('change', updateLeaveFields);
     });
     ['birthOrder', 'careType', 'window'].forEach(function (name) {
       document.querySelectorAll('input[name="' + name + '"]').forEach(function (el) {
